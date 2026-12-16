@@ -1,0 +1,45 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kodu Cek
+        uses: actions/checkout@v4
+
+      - name: Java 17 Kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Flutter Kur
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Android Altyapisini Olustur
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create /tmp/scaffold --platforms=android --org com.kisisel --project-name saglik_takip
+            cp -r /tmp/scaffold/android .
+            sed -i 's/android:label="saglik_takip"/android:label="Omurga Takip"/g' android/app/src/main/AndroidManifest.xml
+          fi
+
+      - name: Paketleri Yukle
+        run: flutter pub get
+
+      - name: Release APK Derle
+        run: flutter build apk --release
+
+      - name: APK Dosyasini Yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: omurga-takip-v1
+          path: build/app/outputs/flutter-apk/app-release.apk
