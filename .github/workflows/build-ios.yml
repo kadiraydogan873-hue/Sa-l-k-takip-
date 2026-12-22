@@ -1,0 +1,52 @@
+name: Build iOS App
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Kodu Cek
+        uses: actions/checkout@v4
+
+      - name: Flutter Kur
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: iOS Altyapisini Olustur ve Info.plist Ayarla
+        run: |
+          if [ ! -d "ios" ]; then
+            flutter create /tmp/scaffold --platforms=ios --org com.kisisel --project-name saglik_takip
+            cp -r /tmp/scaffold/ios .
+          fi
+          PLIST="ios/Runner/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Omurga Takip" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Omurga Takip" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName Omurga Takip" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleName string Omurga Takip" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+
+      - name: Paketleri Yukle
+        run: flutter pub get
+
+      - name: Kod Analizi (Analyze)
+        run: flutter analyze --no-pub
+
+      - name: iOS Release Derle (Imzasiz)
+        run: flutter build ios --release --no-codesign
+
+      - name: IPA Paketle
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r -y omurga-takip-ios-unsigned.ipa Payload
+
+      - name: iOS IPA Yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: omurga-takip-ios-v1
+          path: build/ios/ipa/omurga-takip-ios-unsigned.ipa

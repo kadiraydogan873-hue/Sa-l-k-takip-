@@ -168,16 +168,19 @@ void showExerciseGuideSheet(
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: const Color(0xFF1E293B),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),
-    builder: (ctx) => DraggableScrollableSheet(
-      initialChildSize: 0.78,
-      minChildSize: 0.55,
-      maxChildSize: 0.92,
-      expand: false,
-      builder: (ctx, scrollCtrl) => ListView(
+    builder: (ctx) => SafeArea(
+      top: false,
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.78,
+        minChildSize: 0.55,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (ctx, scrollCtrl) => ListView(
         controller: scrollCtrl,
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
         children: [
@@ -251,6 +254,7 @@ void showExerciseGuideSheet(
           ),
         ],
       ),
+    ),
     ),
   );
 }

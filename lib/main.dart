@@ -438,10 +438,62 @@ class _HomeShellState extends State<HomeShell> {
     _data.postureBreaks[t] = (_data.postureBreaks[t] ?? 0) + 1;
     HapticFeedback.mediumImpact();
     _saveData();
+    ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Duruş molası kaydedildi! Bugün: ${_data.postureBreaks[t]}/${_data.dailyBreakGoal}'),
-        duration: const Duration(seconds: 2),
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: 'Geri Al',
+          onPressed: () {
+            final cur = _data.postureBreaks[t] ?? 0;
+            if (cur > 0) {
+              _data.postureBreaks[t] = cur - 1;
+              _saveData();
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openBreakGoalDialog() {
+    int goal = _data.dailyBreakGoal.clamp(2, 12);
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: const Text('Günlük Duruş Molası Hedefi'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$goal mola / gün',
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF2DD4BF)),
+              ),
+              const SizedBox(height: 8),
+              Slider(
+                value: goal.toDouble(),
+                min: 2,
+                max: 12,
+                divisions: 10,
+                onChanged: (v) => setModal(() => goal = v.round()),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
+            FilledButton(
+              onPressed: () {
+                _data.dailyBreakGoal = goal;
+                _saveData();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Kaydet'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -458,20 +510,27 @@ class _HomeShellState extends State<HomeShell> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF1E293B),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
+        builder: (ctx, setModal) => GestureDetector(
+          onTap: () => FocusScope.of(ctx).unfocus(),
+          behavior: HitTestBehavior.opaque,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -508,6 +567,7 @@ class _HomeShellState extends State<HomeShell> {
                 ),
                 TextField(
                   controller: noteCtrl,
+                  textInputAction: TextInputAction.done,
                   decoration: const InputDecoration(
                     labelText: 'Kısa not (ör. uzun masa başı, egzersiz sonrası rahatladı)',
                     border: OutlineInputBorder(),
@@ -544,7 +604,9 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
       ),
-    );
+    ),
+  ),
+);
   }
 
   Widget _painSlider(String label, int val, ValueChanged<int> onChanged) {
@@ -600,10 +662,15 @@ class _HomeShellState extends State<HomeShell> {
       DashboardTab(
         data: _data,
         onAddBreak: _addPostureBreak,
+        onEditBreakGoal: _openBreakGoalDialog,
         onAddPain: () => _openPainDialog(),
         onStartWorkout: _startWorkout,
         onDeletePain: (id) {
           _data.painLogs.removeWhere((e) => e.id == id);
+          _saveData();
+        },
+        onDeleteWorkout: (id) {
+          _data.workoutLogs.removeWhere((e) => e.id == id);
           _saveData();
         },
       ),
@@ -658,17 +725,21 @@ class _HomeShellState extends State<HomeShell> {
 class DashboardTab extends StatelessWidget {
   final AppData data;
   final VoidCallback onAddBreak;
+  final VoidCallback onEditBreakGoal;
   final VoidCallback onAddPain;
   final VoidCallback onStartWorkout;
   final ValueChanged<String> onDeletePain;
+  final ValueChanged<String> onDeleteWorkout;
 
   const DashboardTab({
     super.key,
     required this.data,
     required this.onAddBreak,
+    required this.onEditBreakGoal,
     required this.onAddPain,
     required this.onStartWorkout,
     required this.onDeletePain,
+    required this.onDeleteWorkout,
   });
 
   int _calcStreak() {
@@ -733,6 +804,8 @@ class DashboardTab extends StatelessWidget {
                 'Seri: ${_calcStreak()} gün  •  Toplam Seans: ${data.workoutLogs.length}',
                 style: const TextStyle(color: Color(0xFF94A3B8)),
               ),
+              const SizedBox(height: 12),
+              _buildWeekStrip(),
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
@@ -761,9 +834,23 @@ class DashboardTab extends StatelessWidget {
                   const Expanded(
                     child: Text('Gün İçi Kambur-Duruş Molası', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                   ),
-                  Text(
-                    '$breaksToday / ${data.dailyBreakGoal}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF2DD4BF)),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: onEditBreakGoal,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '$breaksToday / ${data.dailyBreakGoal}',
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF2DD4BF)),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.tune, size: 15, color: Color(0xFF94A3B8)),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -821,6 +908,10 @@ class DashboardTab extends StatelessWidget {
                   _miniStat('Oturma', recentPain.isEmpty ? '-' : '${_avg(recentPain.map((e) => e.sittingHours)).toStringAsFixed(1)}s'),
                 ],
               ),
+              if (recentPain.length >= 2) ...[
+                const SizedBox(height: 14),
+                _PainTrendChart(logs: recentPain),
+              ],
             ],
           ),
         ),
@@ -866,7 +957,88 @@ class DashboardTab extends StatelessWidget {
                   ],
                 ),
               )),
+        if (data.workoutLogs.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const Text('Son Egzersiz Seansları', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          ...data.workoutLogs.take(5).map((w) => Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E293B),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.check_circle, size: 20, color: Color(0xFF22C55E)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${w.dateIso} • ${w.durationMinutes} dk', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                          Text(
+                            '${w.completedExercises}/${w.totalExercises} hareket tamamlandı',
+                            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFF94A3B8)),
+                      onPressed: () => onDeleteWorkout(w.id),
+                    ),
+                  ],
+                ),
+              )),
+        ],
       ],
+    );
+  }
+
+  Widget _buildWeekStrip() {
+    const dayLabels = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+    final workoutDates = data.workoutLogs.map((e) => e.dateIso).toSet();
+    final now = DateTime.now();
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: List.generate(7, (i) {
+        final d = now.subtract(Duration(days: 6 - i));
+        final iso =
+            '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+        final done = workoutDates.contains(iso);
+        final isToday = i == 6;
+        return Column(
+          children: [
+            Text(
+              dayLabels[d.weekday - 1],
+              style: TextStyle(
+                fontSize: 11,
+                color: isToday ? const Color(0xFF2DD4BF) : const Color(0xFF94A3B8),
+                fontWeight: isToday ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: done ? const Color(0xFF0F766E) : const Color(0xFF0F172A),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: done
+                      ? const Color(0xFF2DD4BF)
+                      : (isToday ? const Color(0xFF64748B) : const Color(0xFF334155)),
+                ),
+              ),
+              child: done
+                  ? const Icon(Icons.check, size: 15, color: Colors.white)
+                  : Text('${d.day}', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+            ),
+          ],
+        );
+      }),
     );
   }
 
@@ -889,6 +1061,107 @@ class DashboardTab extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PainTrendChart extends StatelessWidget {
+  final List<PainLog> logs;
+  const _PainTrendChart({required this.logs});
+
+  @override
+  Widget build(BuildContext context) {
+    final ordered = logs.reversed.take(10).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            _ChartLegend(color: Color(0xFF2DD4BF), label: 'Boyun'),
+            SizedBox(width: 12),
+            _ChartLegend(color: Color(0xFF38BDF8), label: 'Sırt'),
+            SizedBox(width: 12),
+            _ChartLegend(color: Color(0xFFF59E0B), label: 'Bel'),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          height: 92,
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: CustomPaint(
+            painter: _PainTrendPainter(ordered),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChartLegend extends StatelessWidget {
+  final Color color;
+  final String label;
+  const _ChartLegend({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        const SizedBox(width: 4),
+        Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+      ],
+    );
+  }
+}
+
+class _PainTrendPainter extends CustomPainter {
+  final List<PainLog> logs;
+  _PainTrendPainter(this.logs);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = const Color(0xFF1E293B)
+      ..strokeWidth = 1;
+    for (final frac in [0.0, 0.5, 1.0]) {
+      final y = size.height * frac;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+    if (logs.length < 2) return;
+
+    void drawSeries(List<int> values, Color color) {
+      final linePaint = Paint()
+        ..color = color
+        ..strokeWidth = 2.2
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      final dotPaint = Paint()..color = color;
+      final path = Path();
+      for (int i = 0; i < values.length; i++) {
+        final x = (i / (values.length - 1)) * size.width;
+        final y = size.height - (values[i].clamp(0, 10) / 10.0) * size.height;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+        canvas.drawCircle(Offset(x, y), 2.8, dotPaint);
+      }
+      canvas.drawPath(path, linePaint);
+    }
+
+    drawSeries(logs.map((e) => e.neck).toList(), const Color(0xFF2DD4BF));
+    drawSeries(logs.map((e) => e.upperBack).toList(), const Color(0xFF38BDF8));
+    drawSeries(logs.map((e) => e.lowerBack).toList(), const Color(0xFFF59E0B));
+  }
+
+  @override
+  bool shouldRepaint(covariant _PainTrendPainter oldDelegate) => oldDelegate.logs != logs;
 }
 
 // ===================== 2. SEKME: 30 DK RUTIN & GORSEL KARTLAR =====================
@@ -916,86 +1189,95 @@ class RoutineTab extends StatelessWidget {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: Text(existing == null ? 'Yeni Hareket Ekle' : 'Hareketi Düzenle'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Hareket Adı')),
-              TextField(controller: catCtrl, decoration: const InputDecoration(labelText: 'Bölüm / Kategori')),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: setsCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Set'),
+      builder: (ctx) => GestureDetector(
+        onTap: () => FocusScope.of(ctx).unfocus(),
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: Text(existing == null ? 'Yeni Hareket Ekle' : 'Hareketi Düzenle'),
+          content: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Hareket Adı')),
+                TextField(controller: catCtrl, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Bölüm / Kategori')),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: setsCtrl,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(labelText: 'Set'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: repsCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Tekrar'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: repsCtrl,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(labelText: 'Tekrar'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: holdCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Tutuş (sn, 0=serbest)'),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: holdCtrl,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(labelText: 'Tutuş (sn, 0=serbest)'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: restCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Dinlenme (sn)'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: restCtrl,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(labelText: 'Dinlenme (sn)'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              TextField(
-                controller: noteCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Yapılış İpucu / Not'),
-              ),
-            ],
+                  ],
+                ),
+                TextField(
+                  controller: noteCtrl,
+                  maxLines: 3,
+                  textInputAction: TextInputAction.done,
+                  decoration: const InputDecoration(labelText: 'Yapılış İpucu / Not'),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
+            FilledButton(
+              onPressed: () {
+                final item = ExerciseItem(
+                  id: existing?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+                  name: nameCtrl.text.trim().isEmpty ? 'Yeni Hareket' : nameCtrl.text.trim(),
+                  category: catCtrl.text.trim().isEmpty ? 'Genel' : catCtrl.text.trim(),
+                  sets: int.tryParse(setsCtrl.text) ?? 3,
+                  reps: int.tryParse(repsCtrl.text) ?? 10,
+                  holdSeconds: int.tryParse(holdCtrl.text) ?? 0,
+                  restSeconds: int.tryParse(restCtrl.text) ?? 20,
+                  notes: noteCtrl.text.trim(),
+                );
+                if (index != null) {
+                  data.exercises[index] = item;
+                } else {
+                  data.exercises.add(item);
+                }
+                onChanged();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Kaydet'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
-          FilledButton(
-            onPressed: () {
-              final item = ExerciseItem(
-                id: existing?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
-                name: nameCtrl.text.trim().isEmpty ? 'Yeni Hareket' : nameCtrl.text.trim(),
-                category: catCtrl.text.trim().isEmpty ? 'Genel' : catCtrl.text.trim(),
-                sets: int.tryParse(setsCtrl.text) ?? 3,
-                reps: int.tryParse(repsCtrl.text) ?? 10,
-                holdSeconds: int.tryParse(holdCtrl.text) ?? 0,
-                restSeconds: int.tryParse(restCtrl.text) ?? 20,
-                notes: noteCtrl.text.trim(),
-              );
-              if (index != null) {
-                data.exercises[index] = item;
-              } else {
-                data.exercises.add(item);
-              }
-              onChanged();
-              Navigator.pop(ctx);
-            },
-            child: const Text('Kaydet'),
-          ),
-        ],
       ),
     );
   }
@@ -1279,6 +1561,62 @@ class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
     }
   }
 
+  void _skipRest() {
+    if (_phase == 'repRest') {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _currentRep++;
+        _phase = 'work';
+        _secondsLeft = _ex.holdSeconds;
+      });
+    } else if (_phase == 'setRest') {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _currentSet++;
+        _currentRep = 1;
+        _phase = 'work';
+        if (_ex.holdSeconds > 0) {
+          _secondsLeft = _ex.holdSeconds;
+        } else {
+          _secondsLeft = 0;
+          _timer?.cancel();
+          _isRunning = false;
+        }
+      });
+    }
+  }
+
+  Future<void> _confirmExit() async {
+    final shouldLeave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('Seansı Sonlandır?'),
+        content: const Text('Egzersiz devam ediyor. Kaydederek çıkmak ister misin?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Devam Et')),
+          TextButton(
+            onPressed: () {
+              _timer?.cancel();
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Kaydetmeden Çık'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx, false);
+              _finishSession();
+            },
+            child: const Text('Kaydet ve Çık'),
+          ),
+        ],
+      ),
+    );
+    if (shouldLeave == true && mounted) {
+      Navigator.pop(context);
+    }
+  }
+
   void _finishSession() {
     _timer?.cancel();
     final mins = DateTime.now().difference(_startedAt).inMinutes;
@@ -1313,7 +1651,14 @@ class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
       _ => const Color(0xFF38BDF8),
     };
 
-    return Scaffold(
+    final canPopDirect = _phase == 'done' || (_completedIds.isEmpty && _exIndex == 0 && !_isRunning && _phase == 'ready');
+
+    return PopScope(
+      canPop: canPopDirect,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmExit();
+      },
+      child: Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
         title: Text('Hareket ${_exIndex + 1} / ${widget.exercises.length}'),
@@ -1336,9 +1681,11 @@ class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
           ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        child: Column(
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Column(
           children: [
             LinearProgressIndicator(
               value: (_exIndex + (_phase == 'done' ? 1 : 0)) / widget.exercises.length,
@@ -1461,15 +1808,12 @@ class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
                     label: const Text('Önceki'),
                   ),
                   TextButton(
-                    onPressed: _completeCurrentSet,
-                    child: const Text('Seti Geç'),
+                    onPressed: (_phase == 'repRest' || _phase == 'setRest') ? _skipRest : _completeCurrentSet,
+                    child: Text((_phase == 'repRest' || _phase == 'setRest') ? 'Dinlenmeyi Geç' : 'Seti Geç'),
                   ),
                   OutlinedButton.icon(
                     onPressed: _exIndex < widget.exercises.length - 1
-                        ? () {
-                            _completedIds.add(_ex.id);
-                            _loadExercise(_exIndex + 1);
-                          }
+                        ? () => _loadExercise(_exIndex + 1)
                         : null,
                     icon: const Icon(Icons.skip_next),
                     label: const Text('Sonraki'),
@@ -1480,6 +1824,8 @@ class _WorkoutPlayerPageState extends State<WorkoutPlayerPage> {
           ],
         ),
       ),
+    ),
+    ),
     );
   }
 }
@@ -1501,50 +1847,55 @@ class WatchTab extends StatelessWidget {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('Günlük Saat Verisi Ekle'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: stepsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Adım Sayısı (ör. 6500)')),
-              TextField(controller: hrCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Dinlenme Nabzı (bpm)')),
-              TextField(controller: sleepCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Uyku Süresi (saat, ör. 7.5)')),
-              TextField(controller: spo2Ctrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'SpO2 (%)')),
-              TextField(controller: stressCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stres Skoru (0-100)')),
-            ],
+      builder: (ctx) => GestureDetector(
+        onTap: () => FocusScope.of(ctx).unfocus(),
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: const Text('Günlük Saat Verisi Ekle'),
+          content: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: stepsCtrl, keyboardType: TextInputType.number, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Adım Sayısı (ör. 6500)')),
+                TextField(controller: hrCtrl, keyboardType: TextInputType.number, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Dinlenme Nabzı (bpm)')),
+                TextField(controller: sleepCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Uyku Süresi (saat, ör. 7.5)')),
+                TextField(controller: spo2Ctrl, keyboardType: TextInputType.number, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'SpO2 (%)')),
+                TextField(controller: stressCtrl, keyboardType: TextInputType.number, textInputAction: TextInputAction.done, decoration: const InputDecoration(labelText: 'Stres Skoru (0-100)')),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
+            FilledButton(
+              onPressed: () {
+                final today = todayIso();
+                data.watchMetrics.removeWhere((m) => m.dateIso == today);
+                data.watchMetrics.insert(
+                  0,
+                  WatchMetric(
+                    dateIso: today,
+                    steps: int.tryParse(stepsCtrl.text),
+                    restingHr: int.tryParse(hrCtrl.text),
+                    sleepHours: double.tryParse(sleepCtrl.text.replaceAll(',', '.')),
+                    spo2: int.tryParse(spo2Ctrl.text),
+                    stress: int.tryParse(stressCtrl.text),
+                  ),
+                );
+                onChanged();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Kaydet'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
-          FilledButton(
-            onPressed: () {
-              final today = todayIso();
-              data.watchMetrics.removeWhere((m) => m.dateIso == today);
-              data.watchMetrics.insert(
-                0,
-                WatchMetric(
-                  dateIso: today,
-                  steps: int.tryParse(stepsCtrl.text),
-                  restingHr: int.tryParse(hrCtrl.text),
-                  sleepHours: double.tryParse(sleepCtrl.text.replaceAll(',', '.')),
-                  spo2: int.tryParse(spo2Ctrl.text),
-                  stress: int.tryParse(stressCtrl.text),
-                ),
-              );
-              onChanged();
-              Navigator.pop(ctx);
-            },
-            child: const Text('Kaydet'),
-          ),
-        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final healthPlatform = Platform.isIOS ? 'Apple Sağlık (HealthKit)' : 'Android Health Connect';
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -1555,20 +1906,20 @@ class WatchTab extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: const Color(0xFFF59E0B)),
           ),
-          child: const Column(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              const Row(
                 children: [
                   Icon(Icons.watch, color: Color(0xFFF59E0B)),
                   SizedBox(width: 8),
                   Text('Xiaomi Smart Band 11 — v1.1 Hazır', style: TextStyle(fontWeight: FontWeight.bold)),
                 ],
               ),
-              SizedBox(height: 8),
+              const SizedBox(height: 8),
               Text(
-                'Saat eline ulaştığında v1.1 güncellemesiyle Mi Fitness → Android Health Connect bağlantısını tek dokunuşla açacağız. Şimdilik istersen manuel veri girerek AI rapor çıktısını test edebilirsin.',
-                style: TextStyle(fontSize: 13, color: Color(0xFFCBD5E1)),
+                'Saat eline ulaştığında v1.1 güncellemesiyle Mi Fitness → $healthPlatform bağlantısını tek dokunuşla açacağız. Şimdilik istersen manuel veri girerek AI rapor çıktısını test edebilirsin.',
+                style: const TextStyle(fontSize: 13, color: Color(0xFFCBD5E1)),
               ),
             ],
           ),
@@ -1592,14 +1943,27 @@ class WatchTab extends StatelessWidget {
                   color: const Color(0xFF1E293B),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    Text(m.dateIso, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2DD4BF))),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Adım: ${m.steps ?? "-"}  •  Nabız: ${m.restingHr ?? "-"} bpm  •  Uyku: ${m.sleepHours ?? "-"} sa  •  SpO2: ${m.spo2 ?? "-"}%  •  Stres: ${m.stress ?? "-"}',
-                      style: const TextStyle(fontSize: 13),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(m.dateIso, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2DD4BF))),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Adım: ${m.steps ?? "-"}  •  Nabız: ${m.restingHr ?? "-"} bpm  •  Uyku: ${m.sleepHours ?? "-"} sa  •  SpO2: ${m.spo2 ?? "-"}%  •  Stres: ${m.stress ?? "-"}',
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFF94A3B8)),
+                      onPressed: () {
+                        data.watchMetrics.removeWhere((e) => e.dateIso == m.dateIso);
+                        onChanged();
+                      },
                     ),
                   ],
                 ),
@@ -1699,11 +2063,27 @@ class _ReportTabState extends State<ReportTab> {
     return sb.toString();
   }
 
-  Future<void> _shareFile(String filename, String content) async {
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$filename');
-    await file.writeAsString(content);
-    await Share.shareXFiles([XFile(file.path)], text: 'Kişisel Sağlık Raporu');
+  Future<void> _shareFile(BuildContext originContext, String filename, String content) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$filename');
+      await file.writeAsString(content);
+      final box = originContext.findRenderObject() as RenderBox?;
+      final origin = box != null && box.hasSize
+          ? box.localToGlobal(Offset.zero) & box.size
+          : const Rect.fromLTWH(0, 0, 100, 100);
+      await Share.shareXFiles(
+        [XFile(file.path)],
+        text: 'Kişisel Sağlık Raporu',
+        sharePositionOrigin: origin,
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Paylaşım penceresi açılamadı. Kopyala butonunu kullanabilirsin.')),
+        );
+      }
+    }
   }
 
   void _openRestoreDialog() {
@@ -1767,10 +2147,12 @@ class _ReportTabState extends State<ReportTab> {
         Row(
           children: [
             Expanded(
-              child: FilledButton.icon(
-                onPressed: () => _shareFile('omurga_ai_rapor_${todayIso()}.md', md),
-                icon: const Icon(Icons.share),
-                label: const Text('.md Paylaş'),
+              child: Builder(
+                builder: (btnCtx) => FilledButton.icon(
+                  onPressed: () => _shareFile(btnCtx, 'omurga_ai_rapor_${todayIso()}.md', md),
+                  icon: const Icon(Icons.share),
+                  label: const Text('.md Paylaş'),
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -1806,13 +2188,15 @@ class _ReportTabState extends State<ReportTab> {
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  final j = const JsonEncoder.withIndent('  ').convert(widget.data.toJson());
-                  _shareFile('omurga_yedek_${todayIso()}.json', j);
-                },
-                icon: const Icon(Icons.backup),
-                label: const Text('JSON Yedekle'),
+              child: Builder(
+                builder: (btnCtx) => OutlinedButton.icon(
+                  onPressed: () {
+                    final j = const JsonEncoder.withIndent('  ').convert(widget.data.toJson());
+                    _shareFile(btnCtx, 'omurga_yedek_${todayIso()}.json', j);
+                  },
+                  icon: const Icon(Icons.backup),
+                  label: const Text('JSON Yedekle'),
+                ),
               ),
             ),
             const SizedBox(width: 10),
